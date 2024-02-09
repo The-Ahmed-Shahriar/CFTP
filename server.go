@@ -3,44 +3,100 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"log"
 	"net"
 	"os"
 )
 
+const localhost = "127.0.0.1"
+const rootPort = ":4096"
+const udpBuf = 512	// 512 B
+const tcpBuf = 8192	// 8 kB
+
+
+
+
 func main() {
 
-	if len(os.Args) == 1 {
-		fmt.Println("Please provide host:port")
-		os.Exit(1)
+	// Acquire valid path name for root directory
+	rootDir := ResolveArgs(os.Args)
+	if rootDir == "0" {
+		log.Fatal("Damn...")
 	}
 
-	// Resolve the string address to a TCP address
-	tcpAddr, err := net.ResolveTCPAddr("tcp4", os.Args[1])
-
+	// Resolve server addr and port	
+	serverAddr, err := net.ResolveUDPAddr("udp", localhost+rootPort)
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
-	// Start listening for TCP connections on the given address
-	listener, err := net.ListenTCP("tcp", tcpAddr)
+	fmt.Println("SERVER_PORT=", rootPort)
+	fmt.Println("SERVER_ADDR=", serverAddr.String())
 
+	// Initialize a listening connection
+	conn, err :=  net.ListenUDP("udp", serverAddr)
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		log.Fatal(err)
 	}
 
-	for {
-		// Accept new connections
-		conn, err := listener.Accept()
+	// defer conn.Close()
+
+	// Wrap listener with buffer IO streams
+	reader := bufio.NewReader(conn)
+	// writer := bufio.NewWriter(conn)
+
+	// Keep listener running continuously
+	// If multithreaded: this thread is main thread handling negotiation requests
+	//   > transaction handled by child threads, forked from within loop
+	for  {
+		fmt.Println("NEW ITERATION...")
+
+		// Read incoming requests (blocking call)
+		data, err := reader.ReadString('\n')
 		if err != nil {
-			fmt.Println(err)
+			log.Fatal(err)
 		}
-		// Handle new connections in a Goroutine for concurrency
-		handleConnection(conn)
+		fmt.Println("> ", data)
+
+		// Parse and handle request
+		
+
+		// Prepare response
+		// Send back response
+		// Fork coroutine with channel for transaction || handle transaction serially
 	}
 }
 
+
+
+
+func ResolveArgs(args []string) string {
+
+	// Resolve command line args
+	if len(args) != 2 {
+		log.Fatal("usage: <server_script> <dirname>\n")
+	}
+
+	// Check if the directory exists and can be opened
+	dir := args[1]
+	_, err := os.Stat(args[1])
+
+	if os.IsNotExist(err) {
+		log.Fatal("arg1: given directory path <dirname> is not valid\n")
+	}
+
+	// Conventionalize directory name to accomadate file naming
+	if string(dir[len(dir)-1]) != "/" {
+		dir = dir + "/"
+	}
+
+	return dir
+}
+
+
+
+
+/*
 func handleConnection(conn net.Conn) {
 	defer conn.Close()
 
@@ -59,3 +115,4 @@ func handleConnection(conn net.Conn) {
 		conn.Write([]byte("Hello TCP Client\n"))
 	}
 }
+*/

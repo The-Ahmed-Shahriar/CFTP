@@ -25,4 +25,4 @@
 #ruby client.rb $1 $2 "$3" "$4"
 
 #For Golang implementation (custom)
-go run client.go $1
+go run client.go $1 $2 "$3" "$4"
