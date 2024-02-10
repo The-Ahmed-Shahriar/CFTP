@@ -1,18 +1,16 @@
 package main
 
 import (
-	// "bufio"
 	"fmt"
 	"log"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 )
 
-const localhost = "127.0.0.1"
-const rootPort = ":8192"
-const udpBuf = 512	// 512 B
-const tcpBuf = 8192	// 8 kB
+const BUFSIZE = 1024		// 1 kB
+type any = interface{}
 
 
 
@@ -24,8 +22,11 @@ func main() {
 
 	// Stage 1: Negotiation stage
 	// Communicate request through a UDP connection to set addr
-	rport := Negotiate(hostname, nport, cmd, filename)
+	tcpInterface,rport := Negotiate(hostname, nport, cmd, filename)
 	fmt.Println("RPORT=", rport)
+	if tcpInterface != nil {
+		tcpInterface.(*net.TCPListener).Close()
+	}
 
 	// Stage 2: Transaction Stage
 }
@@ -55,48 +56,68 @@ func ResolveArgs(args []string) (string,string,string,string) {
 
 
 
-func Negotiate(hostname, nport, cmd, filename string) string {
+func Negotiate(hostname, nport, cmd, filename string) (any,string) {
 
-	// Resolve all addresses
+	var req, rport string
+	var tcpInterface any
+
+	// Resolve server address
 	serverAddr, err := net.ResolveUDPAddr("udp", hostname+nport)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("SERVER_ADDR:", serverAddr)
 
-	// Connect to server, acquiring a connection handle
+	// Initialize a connection with the server
 	conn, err := net.DialUDP("udp", nil, serverAddr)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	// defer conn.Close()
+	defer conn.Close()
 
 	// Prepare request message
-	req := cmd + " " + filename
+	req = cmd + " " + filename
 	if cmd == "GET" {
-		req = req + " " + Getport()
+		// For GET requests, reserve TCP listener connection beforehand
+		// (hand-over-hand locking, but with sockets as resource?)
+		tcpInterface, rport = ReserveListener()
+		req = req + " " + rport
 	}
-	fmt.Println("Sending: ", req+"\n")
+	req = req + "\r\n"
 
 	// Send off request
-	writer := bufio.NewWriter(conn)
-	n, err := writer.WriteString(req+"\n")
-	// n, err := conn.Write([]byte(req+"\n"))
+	_, err = conn.Write([]byte(req))
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("Wrote ", n, " bytes\n")
 
 	// Await and read response
 	// If applicable, extract server's recieve port, <r_port>
 
-	return nport
+	return tcpInterface,rport
 }
 
 
 
 
-func Getport() string {
-	return rootPort
+func ReserveListener() (*net.TCPListener, string) {
+
+	// Resolve transaction address on client side
+	// Port :0 automatically fetches free port on this host
+	tcpAddr, err := net.ResolveTCPAddr("tcp", ":0")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Start listening for TCP connections
+	listener, err := net.ListenTCP("tcp", tcpAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Extract chosen port number
+	rport := ":"+strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	fmt.Println("Port find test:", rport)
+
+	return listener,rport
 }

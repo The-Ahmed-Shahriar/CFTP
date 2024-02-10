@@ -1,17 +1,15 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"log"
 	"net"
 	"os"
+	"strings"
 )
 
-const localhost = "127.0.0.1"
-const rootPort = ":4096"
-const udpBuf = 512	// 512 B
-const tcpBuf = 8192	// 8 kB
+const nport = ":4096"
+const BUFSIZE = 1024	// 1 kB
 
 
 
@@ -19,19 +17,17 @@ const tcpBuf = 8192	// 8 kB
 func main() {
 
 	// Acquire valid path name for root directory
-	rootDir := ResolveArgs(os.Args)
-	if rootDir == "0" {
-		log.Fatal("Damn...")
+	root := ResolveArgs(os.Args)
+	if root == "0" {
+		log.Fatal("damn...(need to use root)")
 	}
 
 	// Resolve server addr and port	
-	serverAddr, err := net.ResolveUDPAddr("udp", localhost+rootPort)
+	serverAddr, err := net.ResolveUDPAddr("udp", nport)
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	fmt.Println("SERVER_PORT=", rootPort)
-	fmt.Println("SERVER_ADDR=", serverAddr.String())
+	fmt.Println("SERVER_PORT=" + nport[1:])
 
 	// Initialize a listening connection
 	conn, err :=  net.ListenUDP("udp", serverAddr)
@@ -39,27 +35,34 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// defer conn.Close()
-
-	// Wrap listener with buffer IO streams
-	reader := bufio.NewReader(conn)
-	// writer := bufio.NewWriter(conn)
+	defer conn.Close()
 
 	// Keep listener running continuously
 	// If multithreaded: this thread is main thread handling negotiation requests
 	//   > transaction handled by child threads, forked from within loop
 	for  {
-		fmt.Println("NEW ITERATION...")
+
+		var data [BUFSIZE]byte
 
 		// Read incoming requests (blocking call)
-		data, err := reader.ReadString('\n')
+		_, clientAddr, err := conn.ReadFromUDP(data[0:])
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println("> ", data)
+		fmt.Println("> ", clientAddr.String())	// CLEANUP
 
-		// Parse and handle request
-		
+		// Parse tokens and handle tokens
+		rts := strings.Split(string(data[0:]), " ")
+		switch {
+		case rts[0] == "GET":
+			NegotiateGET(rts)
+		case rts[0] == "PUT":
+			NegotiatePUT(rts)
+		default:
+			fmt.Println("ERROR: invalid command received")
+			fmt.Println("\n============================\n")
+			continue
+		}
 
 		// Prepare response
 		// Send back response
