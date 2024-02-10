@@ -30,7 +30,7 @@ func main() {
 	fmt.Println("SERVER_PORT=" + nport[1:])
 
 	// Initialize a listening connection
-	conn, err :=  net.ListenUDP("udp", serverAddr)
+	conn, err := net.ListenUDP("udp", serverAddr)
 	if err != nil {
 		log.Fatal(err)
 	}
