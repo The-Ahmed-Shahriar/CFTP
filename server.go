@@ -1,9 +1,9 @@
 package main
 
 import (
-	"cftp"
+	"a1/cftp"
 	"errors"
-	"log"
+	"fmt"
 	"os"
 )
 
@@ -15,13 +15,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	server, err := cftp.InitServerCFTP("udp", rootdir, 0, 1024)
+	server, err := cftp.InitServerCFTP("udp", rootdir, 0)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
 
-	fmt.Println("SERVER_PORT="+server.Port())
+	nport, err := server.Port()
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	fmt.Println("SERVER_PORT=" + nport)
 
 	err = server.Run("tcp")
 	if err != nil {
@@ -35,7 +40,7 @@ func ResolveArgs(args []string) (string,error) {
 
 	// Resolve command line args
 	if len(args) != 2 {
-		return nil,errors.New("usage: <server_script> <dirname>\n")
+		return args[0],errors.New("usage: <server_script> <dirname>\n")
 	}
 
 	// Check if the directory exists and valid
@@ -43,7 +48,7 @@ func ResolveArgs(args []string) (string,error) {
 	_, err := os.Stat(args[1])
 
 	if os.IsNotExist(err) {
-		return nil,errors.New("arg1: given directory <dirname> is not valid\n")
+		return args[0],errors.New("arg1: given directory <dirname> is not valid\n")
 	}
 
 	return dir,nil

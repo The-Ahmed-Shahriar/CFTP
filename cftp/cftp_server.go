@@ -1,6 +1,6 @@
 package cftp
 
-include (
+import (
 	"errors"
 	"fmt"
 	"net"
@@ -14,29 +14,31 @@ include (
 // This module contains the following:
 // 
 // Definitions:
-// 	type ServerCFTP struct
+// 	const BUFSIZE
 // 	type Responder
+// 	type ServerCFTP struct
 // 
 // Methods:
-// 	func (server *ServerCFTP) HandleRequest(rts []string, clientAddr *net.Addr, responder Responder) error
-// 	func (server *ServerCFTP) Port() string
+// 	func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder Responder) error
+// 	func (server *ServerCFTP) Port() (string,error)
 // 	func (server *ServerCFTP) Run(network string) error
 // 	func (server *ServerCFTP) ServiceGET(filepath, hostname, rport string, responder Responder)
 // 
 // Functions:
-// 	func InitServerCFTP(network, rootdir string, nport, bufsize int) (*ServerCFTP, error)
+// 	func InitServerCFTP(network, rootdir string, nport int) (*ServerCFTP, error)
 // 
 
 
 
 
-type ServerCFTP struct {
-	Addr *net.Addr
-	RootDir string
-	BufSize uint32
-}
+const BUFSIZE = 1024
 
 type Responder = func(string) error
+
+type ServerCFTP struct {
+	Conn *net.UDPConn
+	RootDir string
+}
 
 
 
@@ -52,20 +54,14 @@ type Responder = func(string) error
 //
 func (server *ServerCFTP) Run(network string) error {
 
-	// Initialize a listening UDPconnection
-	conn, err := net.ListenUDP(server.Addr.Network(), server.Addr)
-	if err != nil {
-		return err
-	}
-
-	defer conn.Close()
+	defer server.Conn.Close()
 
 	// Keep connection listening for connection requests
 	for {
-		var data [server.BufSize]byte
+		var data [BUFSIZE]byte
 
 		// Read incoming requests (blocking call)
-		_, addr, err := conn.ReadFromUDP(data[0:])
+		_, addr, err := server.Conn.ReadFromUDP(data[0:])
 		if err != nil {
 			fmt.Println(err)
 			continue
@@ -78,8 +74,21 @@ func (server *ServerCFTP) Run(network string) error {
 			continue
 		}
 
+		// Extract client's hostname from address struct
+		hostname, _, err := net.SplitHostPort(addr.String())
+		if err != nil {
+			fmt.Println(err)
+			continue
+		}
+
+		// Prepare response handler
+		responder := func(res string) error {
+			_, err := server.Conn.WriteToUDP([]byte(res), addr)
+			return err
+		}
+
 		// Invoke request handling (block until response sent)
-		err = server.HandleRequest(rts, addr, responder)
+		err = server.HandleRequest(rts, hostname, responder)
 		if err != nil {
 			fmt.Println(err)
 		}
@@ -99,45 +108,39 @@ func (server *ServerCFTP) Run(network string) error {
 // 
 // Validates incoming requests, then concurrently provides the services to the client.
 // 
-func (server *ServerCFTP) HandleRequest(rts []string, clientAddr *net.Addr, responder Responder) error {
+func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder Responder) error {
 
 	const resERR = "ERROR: 500 Internal Server Error\n"
-
 	filepath := server.RootDir+"/"+rts[1]
 
-	// Extract client's hostname from address struct
-	hostname, _, err := net.SplitHostPort(clientAddr.String())
-	if err != nil {
-		responder(resERR)
-		return err
-	}
 
 	// Create a channel for concurrent transaction handling
-	resChan := make(chan bool)
+	resChan := make(chan error)
 
 	// Need to wrap the responder to ensure this call blocks until responder envoked
-	wrappedResponder = func(res string) error {
+	wrappedResponder := func(res string) error {
 		err := responder(res)
 		resChan <- err
 		return err
 	}
 
 	// Switch handling by request type
+	rtslen := strconv.Itoa(len(rts))
 	switch rts[0] {
 
 	case "GET":
 		if len(rts) != 3 {
 			responder(resERR)
-			return errors.New("ERROR: GET request expected 3 args, given " + len(rts))
+			return errors.New("ERROR: GET request expected 3 args, given " + rtslen)
 		}
 		go server.ServiceGET(filepath, hostname, rts[2], wrappedResponder)
 
 	case "PUT":
 		if len(rts) != 2 {
 			responder(resERR)
-			return errors.New("ERROR: PUT request expected 2 args, given " + len(rts))
+			return errors.New("ERROR: PUT request expected 2 args, given " + rtslen)
 		}
-		go server.ServicePUT(filepath, hostname, wrappedResponder)
+		// go server.ServicePUT(filepath, hostname, wrappedResponder)
 
 	default:
 		responder(resERR)
@@ -170,7 +173,7 @@ func (server *ServerCFTP) ServiceGET(filepath, hostname, rport string, responder
 
 
 	// Check if file exists in server and send appropriate response
-	_, err = os.Stat(filepath)
+	_, err := os.Stat(filepath)
 	if err != nil {
 		responder(res404)
 		return err
@@ -204,8 +207,16 @@ func (server *ServerCFTP) ServiceGET(filepath, hostname, rport string, responder
 // 
 // Returns the server's listening negotiation port, formated as ":#####".
 // 
-func (server *ServerCFTP) Port() string {
-	return ":"+strconv.Itoa(server.Addr.(*net.UDPAddr).Port)
+func (server *ServerCFTP) Port() (string,error) {
+
+	addrStr := server.Conn.LocalAddr().String()
+
+	_, nport, err := net.SplitHostPort(addrStr)
+	if err != nil {
+		return ":0",err
+	}
+
+	return nport,nil
 }
 
 
@@ -216,17 +227,16 @@ func (server *ServerCFTP) Port() string {
 // @param network: negotiation protocol (udp, tcp, ...)
 // @param rootdir: name of root directory
 // @param nport: negotiation port number; use number > 1024, or nport=0 for random port
-// @param bufSize: number of bytes per negotitation buffer message
 // 
 // @return (&server,err)
 // 	if success: err==nil | if fail: &server==nil && err!=nil
 // 
 // This function initializes a CFTP server for CS 456 file transfer service
 // 
-func InitServerCFTP(network, rootdir string, nport, bufsize int) (*ServerCFTP, error) {
+func InitServerCFTP(network, rootdir string, nport int) (*ServerCFTP, error) {
 
 	// Check if parameters are valid
-	_, err = os.Stat(rootdir)
+	_, err := os.Stat(rootdir)
 	if err != nil {
 		return nil,err
 	}
@@ -236,13 +246,19 @@ func InitServerCFTP(network, rootdir string, nport, bufsize int) (*ServerCFTP, e
 	}
 
 	// Resolve server address
-	addr, err := net.ResolveAddr(network, ":"+strconv.Itoa(nport))
+	addr, err := net.ResolveUDPAddr(network, ":"+strconv.Itoa(nport))
+	if err != nil {
+		return nil,err
+	}
+
+	// Initialize a listening UDP connection
+	conn, err := net.ListenUDP(network, addr)
 	if err != nil {
 		return nil,err
 	}
 
 	// Complete initialization
-	server := ServerCFTP{addr, rootdir, bufsize}
+	server := ServerCFTP{conn, rootdir}
 
 	return &server,nil
 }
