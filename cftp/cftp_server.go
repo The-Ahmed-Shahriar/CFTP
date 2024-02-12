@@ -1,7 +1,6 @@
 package cftp
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,18 +10,15 @@ import (
 
 
 //
-// This module contains the following:
-// 
-// Definitions:
-// 	const BUFSIZE
-// 	type Responder
-// 	type ServerCFTP struct
+// This file contains all server-side cftp implementation.
+// This following are defined in the file:
 // 
 // Methods:
 // 	func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder Responder) error
 // 	func (server *ServerCFTP) Port() (string,error)
 // 	func (server *ServerCFTP) Run(network string) error
-// 	func (server *ServerCFTP) ServiceGET(filepath, hostname, rport string, responder Responder)
+// 	func (server *ServerCFTP) ServiceGET(filename, hostname, rport string, responder Responder)
+// 	func (server *ServerCFTP) ServicePUT(filename, hostname string, responder Responder)
 // 
 // Functions:
 // 	func InitServerCFTP(network, rootdir string, nport int) (*ServerCFTP, error)
@@ -31,33 +27,30 @@ import (
 
 
 
-const BUFSIZE = 1024
-
-type Responder = func(string) error
-
-type ServerCFTP struct {
-	Conn *net.UDPConn
-	RootDir string
-}
-
-
-
-
-// (c) Run()
+// (m) Run()
 // 
-// @param network: protocol to use during **transaction** stage, NOT negotiation
+// @param network: protocol to use during **transaction** stage, NOT negotiation;
+// 		only ("tcp", "tcp4", "tcp6") are currently viable
 // 
 // @return err
 // 
 // Runs the server, handling incoming CFTP requests. Ensure all configurations are made before
-// invoking this method. Currently, only TCP based services available (as per assignment :D)
+// invoking this method.
 //
 func (server *ServerCFTP) Run(network string) error {
 
 	defer server.Conn.Close()
 
+	// Change to server root directory to avoid naming redundancy
+	err := os.Chdir(server.RootDir)
+	if err != nil {
+		return err
+	}
+
 	// Keep connection listening for connection requests
+	DebugMsg("Server running\n")
 	for {
+		DebugMsg("\n")
 		var data [BUFSIZE]byte
 
 		// Read incoming requests (blocking call)
@@ -66,11 +59,13 @@ func (server *ServerCFTP) Run(network string) error {
 			fmt.Println(err)
 			continue
 		}
+		DebugMsg("Received: " + string(data[0:]))
 
-		// Parse tokens
+		// Parse tokens; validate using request format checker
 		rts := strings.Split(string(data[0:]), " ")
-		if len(rts) < 2 && len(rts) > 3 {
-			fmt.Println("ERROR: Invalid request found")
+		err = ValidateRequest(rts)
+		if err != nil {
+			fmt.Println(err)
 			continue
 		}
 
@@ -83,6 +78,7 @@ func (server *ServerCFTP) Run(network string) error {
 
 		// Prepare response handler
 		responder := func(res string) error {
+			DebugMsg("Sending: " + res)
 			_, err := server.Conn.WriteToUDP([]byte(res), addr)
 			return err
 		}
@@ -93,12 +89,14 @@ func (server *ServerCFTP) Run(network string) error {
 			fmt.Println(err)
 		}
 	}
+
+	return nil
 }
 
 
 
 
-// (c) HandleRequest()
+// (m) HandleRequest()
 // 
 // @param rts: Request Token Splice
 // @param clientAddr: the client's negotiation address structure
@@ -109,10 +107,6 @@ func (server *ServerCFTP) Run(network string) error {
 // Validates incoming requests, then concurrently provides the services to the client.
 // 
 func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder Responder) error {
-
-	const resERR = "ERROR: 500 Internal Server Error\n"
-	filepath := server.RootDir+"/"+rts[1]
-
 
 	// Create a channel for concurrent transaction handling
 	resChan := make(chan error)
@@ -125,26 +119,12 @@ func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder
 	}
 
 	// Switch handling by request type
-	rtslen := strconv.Itoa(len(rts))
 	switch rts[0] {
-
 	case "GET":
-		if len(rts) != 3 {
-			responder(resERR)
-			return errors.New("ERROR: GET request expected 3 args, given " + rtslen)
-		}
-		go server.ServiceGET(filepath, hostname, rts[2], wrappedResponder)
-
+		go server.ServiceGET(rts[1], hostname, rts[2], wrappedResponder)
 	case "PUT":
-		if len(rts) != 2 {
-			responder(resERR)
-			return errors.New("ERROR: PUT request expected 2 args, given " + rtslen)
-		}
-		// go server.ServicePUT(filepath, hostname, wrappedResponder)
-
-	default:
-		responder(resERR)
-		return errors.New("ERROR: Request of type " + rts[0] + " is invalid!\n")
+		// go server.ServicePUT(rts[1], hostname, wrappedResponder)
+		return nil
 	}
 
 	// Synchronize with response send, return response error message
@@ -154,9 +134,9 @@ func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder
 
 
 
-// (c) ServiceGET()
+// (m,c) ServiceGET()
 // 
-// @param filepath: path to request filename from server's root directory
+// @param filename: name of file in request
 // @param hostname: name of client host
 // @param rport: client TCP listening port
 // @param responder: response sending handler
@@ -166,14 +146,10 @@ func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder
 // Carries out the GET service for the client; sends the requested file to the
 // provided listening socket
 // 
-func (server *ServerCFTP) ServiceGET(filepath, hostname, rport string, responder Responder) error {
-
-	const res200 = "200 OK\n"
-	const res404 = "404 Not Found\n"
-
+func (server *ServerCFTP) ServiceGET(filename, hostname, rport string, responder Responder) error {
 
 	// Check if file exists in server and send appropriate response
-	_, err := os.Stat(filepath)
+	_, err := os.Stat(filename)
 	if err != nil {
 		responder(res404)
 		return err
@@ -191,6 +167,7 @@ func (server *ServerCFTP) ServiceGET(filepath, hostname, rport string, responder
 	if err != nil {
 		return err
 	}
+	DebugMsg("Started TCP conn to " + hostname+rport + "\n")
 
 	defer conn.Close()
 
@@ -201,7 +178,21 @@ func (server *ServerCFTP) ServiceGET(filepath, hostname, rport string, responder
 
 
 
-// (c) Port()
+// (m,c) ServicePUT()
+// 
+// @param filename: name of file in request
+// @param hostname: name of client host
+// @param responder: response sending handler
+// 
+// @return err
+// 
+// Carries out the PUT service for the client; stores the file with given name
+// 
+  // func (server *ServerCFTP) ServicePUT(filename, hostname string, responder Responder) error {
+
+
+
+// (m,x) Port()
 // 
 // @return (nport,err)
 // 
@@ -222,16 +213,16 @@ func (server *ServerCFTP) Port() (string,error) {
 
 
 
-// InitServerCFTP()
+// (i) InitServerCFTP()
 // 
-// @param network: negotiation protocol (udp, tcp, ...)
+// @param network: negotiation protocol (udp, udp4, udp6)
 // @param rootdir: name of root directory
 // @param nport: negotiation port number; use number > 1024, or nport=0 for random port
 // 
-// @return (&server,err)
-// 	if success: err==nil | if fail: &server==nil && err!=nil
+// @return (&server,err): upon success, err==nil; otherwise, &server==nil and err!=nil
 // 
-// This function initializes a CFTP server for CS 456 file transfer service
+// This function initializes a CFTP server for file transfer service. Server
+// request negotiation only supports UDP for now.
 // 
 func InitServerCFTP(network, rootdir string, nport int) (*ServerCFTP, error) {
 
@@ -242,7 +233,7 @@ func InitServerCFTP(network, rootdir string, nport int) (*ServerCFTP, error) {
 	}
 
 	if nport <= 1024 && nport != 0 {
-		return nil,errors.New("ERROR: Invalid port number, expected 0 or any valid port# >1024\n")
+		return nil,InvalidPortErr
 	}
 
 	// Resolve server address
@@ -259,6 +250,7 @@ func InitServerCFTP(network, rootdir string, nport int) (*ServerCFTP, error) {
 
 	// Complete initialization
 	server := ServerCFTP{conn, rootdir}
+	DebugMsg("Server initialized\n")
 
 	return &server,nil
 }
