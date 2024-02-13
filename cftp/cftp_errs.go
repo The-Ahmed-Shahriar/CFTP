@@ -12,11 +12,18 @@ import (
 // The following are defined in the file:
 // 
 // Errors:
-// 	NullErr
+// 	Err200
+// 	Err404
+// 	Err500
 // 	InvalidPortErr
+// 	InvalidCmdErr
+// 	NullErr
 // 
 // Functions:
 // 	func ValidateRequest(rts []string) error
+// 	func DebugMsg(msg string)
+//
+
 
 
 
@@ -25,6 +32,10 @@ var (
 	NullErr = errors.New("ERROR: ...\r\n")
 	InvalidPortErr = errors.New("ERROR: Invalid port number supplied.\r\n")
 	InvalidCmdErr = errors.New("ERROR: Invalid command issued in request.\r\n")
+
+	Err200 = errors.New(res200)
+	Err404 = errors.New(res404)
+	Err500 = errors.New(res500)
 )
 
 
@@ -55,7 +66,7 @@ const DEBUGGING_ON = true
 
 func DebugMsg(msg string) {
 	if DEBUGGING_ON {
-		fmt.Print("\t>>", msg)
+		fmt.Print("\t>> ", msg)
 	}
 }
 

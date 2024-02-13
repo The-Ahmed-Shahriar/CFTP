@@ -1,6 +1,7 @@
 package cftp
 
 import (
+	"fmt"
 	"net"
 	"strconv"
 )
@@ -43,7 +44,7 @@ func (client *ClientCFTP) Request(cmd, filename string) (int,error) {
 	case "GET":
 		size, err = client.RequestGET(filename)
 	case "PUT":
-		// size, err = client.RequestPUT(filename)
+		size, err = client.RequestPUT(filename)
 	}
 
 	return size,err
@@ -54,11 +55,11 @@ func (client *ClientCFTP) Request(cmd, filename string) (int,error) {
 
 // (m) RequestGET()
 // 
-// @param cmd: the name of the file involved in request
+// @param filename: the name of the file involved in request
 // 
 // @return (n,err): the number of bytes that were handled during the request
 // 
-// Dispatch a CFTP GET request to fetch file.
+// Dispatch a CFTP GET request to download file.
 // 
 func (client *ClientCFTP) RequestGET(filename string) (int,error) {
 
@@ -74,8 +75,8 @@ func (client *ClientCFTP) RequestGET(filename string) (int,error) {
 	if err != nil {
 		return size,err
 	}
-	DebugMsg("Client TCP listening\n")
 
+	DebugMsg("Client TCP listening\n")
 	defer listener.Close()
 
 	// Extract listener port and prepare request message
@@ -89,8 +90,80 @@ func (client *ClientCFTP) RequestGET(filename string) (int,error) {
 	}
 
 	// Interpret response
-	// ...
-	DebugMsg("END; res: " + res)
+	switch res+"\r\n" {
+	case res200:
+		fmt.Println(res200)
+	case res404:
+		return size,Err404
+	default:
+		return size,Err500
+	}
+
+	// Await (block), then accept server connection
+	conn, err := listener.AcceptTCP()
+	if err != nil {
+		return size,err
+	}
+
+	defer conn.Close()
+
+	// Finish by receiving file
+	// return ReceiveFileTCP(conn, filename)
+
+	return size,err
+}
+
+
+
+
+// (m) RequestPUT()
+// 
+// @param filename: the name of the file involved in request
+// 
+// @return (n,err): the number of bytes that were handled during the request
+// 
+// Dispatch a CFTP PUT request to upload file.
+// 
+func (client *ClientCFTP) RequestPUT(filename string) (int,error) {
+
+	size := 0
+
+	// Prepare request and negotiate connection
+	req := "PUT " + filename + "\r\n"
+	rport, err := client.NegotiateRequest(req)
+	if err != nil {
+		return size,err
+	}
+
+	// Interpret response
+	_, err = strconv.Atoi(rport)
+	if err != nil {
+		return size,Err500
+	}
+
+	// Extract server address from UDP conn
+	hostname, _, err := net.SplitHostPort(client.Conn.RemoteAddr().String())
+	if err != nil {
+		return size,err
+	}
+
+	// Establish TCP connection to server's new rport
+	tcpAddr, err := net.ResolveTCPAddr("tcp", hostname+":"+rport)
+	if err != nil {
+		return size,err
+	}
+	DebugMsg("\n")
+
+	conn, err := net.DialTCP("tcp", nil, tcpAddr)
+	if err != nil {
+		return size,err
+	}
+	DebugMsg("Client TCP connected\n")
+
+	defer conn.Close()
+
+	// Finish by sending file
+	// return SendFileTCP(conn, filename)
 
 	return size,err
 }
@@ -108,22 +181,15 @@ func (client *ClientCFTP) RequestGET(filename string) (int,error) {
 // 
 func (client *ClientCFTP) NegotiateRequest(req string) (string,error) {
 
-	// Send off request message
-	DebugMsg("Sending: " + req)
-	_, err := client.Conn.Write([]byte(req))
+	// Send request
+	err := WriteBufUDP(client.Conn, req, nil)
 	if err != nil {
-		return req,err
+		return "",err
 	}
 
-	// Await for response (blocking call)
-	var data [BUFSIZE]byte
-	_, err = client.Conn.Read(data[0:])
-	if err != nil {
-		return req,err
-	}
-	DebugMsg("Receiving: " + string(data[0:]))
-
-	return string(data[0:]),nil
+	// Receive response
+	res, _, err := ReadBufUDP(client.Conn)
+	return res,err
 }
 
 

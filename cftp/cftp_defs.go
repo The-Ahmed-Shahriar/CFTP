@@ -14,6 +14,15 @@ import (
 // 	res200
 // 	res404
 // 
+// Maps:
+// 	var REQUESTS map[string][]string
+// 
+// Types:
+// 	type Responder
+// 
+// Structs:
+// 	type clientCFTP struct
+// 	type serverCFTP struct
 // 
 
 
@@ -26,6 +35,7 @@ const (
 	// Acknowledgement responses for GET requests
 	res200 = "200 OK\r\n"
 	res404 = "404 Not Found\r\n"
+	res500 = "500 Internal Server Error\r\n"
 )
 
 

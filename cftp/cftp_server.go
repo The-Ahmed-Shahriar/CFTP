@@ -14,7 +14,7 @@ import (
 // This following are defined in the file:
 // 
 // Methods:
-// 	func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder Responder) error
+// 	func (server *ServerCFTP) HandleRequest(rts []string, hostname string, addr *net.UDPAddr) error
 // 	func (server *ServerCFTP) Port() (string,error)
 // 	func (server *ServerCFTP) Run(network string) error
 // 	func (server *ServerCFTP) ServiceGET(filename, hostname, rport string, responder Responder)
@@ -51,20 +51,17 @@ func (server *ServerCFTP) Run(network string) error {
 	DebugMsg("Server running\n")
 	for {
 		DebugMsg("\n")
-		var data [BUFSIZE]byte
 
 		// Read incoming requests (blocking call)
-		_, addr, err := server.Conn.ReadFromUDP(data[0:])
+		req, addr, err := ReadBufUDP(server.Conn)
 		if err != nil {
 			fmt.Println(err)
 			continue
 		}
-		DebugMsg("Received: " + string(data[0:]))
 
 		// Parse tokens; validate using request format checker
-		rts := strings.Split(string(data[0:]), " ")
-		err = ValidateRequest(rts)
-		if err != nil {
+		rts := strings.Split(req, " ")
+		if err := ValidateRequest(rts); err != nil {
 			fmt.Println(err)
 			continue
 		}
@@ -76,15 +73,8 @@ func (server *ServerCFTP) Run(network string) error {
 			continue
 		}
 
-		// Prepare response handler
-		responder := func(res string) error {
-			DebugMsg("Sending: " + res)
-			_, err := server.Conn.WriteToUDP([]byte(res), addr)
-			return err
-		}
-
 		// Invoke request handling (block until response sent)
-		err = server.HandleRequest(rts, hostname, responder)
+		err = server.HandleRequest(rts, hostname, addr)
 		if err != nil {
 			fmt.Println(err)
 		}
@@ -100,20 +90,20 @@ func (server *ServerCFTP) Run(network string) error {
 // 
 // @param rts: Request Token Splice
 // @param clientAddr: the client's negotiation address structure
-// @param responder: raw response sending handle to the client's negotiation port
+// @param addr: client negotiation destination address
 // 
 // @return err
 // 
 // Validates incoming requests, then concurrently provides the services to the client.
 // 
-func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder Responder) error {
+func (server *ServerCFTP) HandleRequest(rts []string, hostname string, addr *net.UDPAddr) error {
 
 	// Create a channel for concurrent transaction handling
 	resChan := make(chan error)
 
 	// Need to wrap the responder to ensure this call blocks until responder envoked
-	wrappedResponder := func(res string) error {
-		err := responder(res)
+	responder := func(res string) error {
+		err := WriteBufUDP(server.Conn, res, addr)
 		resChan <- err
 		return err
 	}
@@ -121,10 +111,9 @@ func (server *ServerCFTP) HandleRequest(rts []string, hostname string, responder
 	// Switch handling by request type
 	switch rts[0] {
 	case "GET":
-		go server.ServiceGET(rts[1], hostname, rts[2], wrappedResponder)
+		go server.ServiceGET(rts[1], hostname, rts[2], responder)
 	case "PUT":
-		// go server.ServicePUT(rts[1], hostname, wrappedResponder)
-		return nil
+		go server.ServicePUT(rts[1], responder)
 	}
 
 	// Synchronize with response send, return response error message
@@ -152,6 +141,7 @@ func (server *ServerCFTP) ServiceGET(filename, hostname, rport string, responder
 	_, err := os.Stat(filename)
 	if err != nil {
 		responder(res404)
+		fmt.Println(err)
 		return err
 	}
 	responder(res200)
@@ -159,19 +149,22 @@ func (server *ServerCFTP) ServiceGET(filename, hostname, rport string, responder
 	// Resolve TCP address of client's transaction port
 	addr, err := net.ResolveTCPAddr("tcp", hostname+rport)
 	if err != nil {
+		fmt.Println(err)
 		return err
 	}
 
 	// Open TCP connection for transaction
 	conn, err := net.DialTCP("tcp", nil, addr)
 	if err != nil {
+		fmt.Println(err)
 		return err
 	}
-	DebugMsg("Started TCP conn to " + hostname+rport + "\n")
 
+	DebugMsg("Server TCP connected (to " + hostname+rport + ")\n")
 	defer conn.Close()
 
-	// ...
+	// Finish by sending file
+	// return SendFileTCP(conn, filename)
 	return nil
 }
 
@@ -188,7 +181,51 @@ func (server *ServerCFTP) ServiceGET(filename, hostname, rport string, responder
 // 
 // Carries out the PUT service for the client; stores the file with given name
 // 
-  // func (server *ServerCFTP) ServicePUT(filename, hostname string, responder Responder) error {
+func (server *ServerCFTP) ServicePUT(filename string, responder Responder) error {
+
+	// Resolve TCP address on any local port
+	addr, err := net.ResolveTCPAddr("tcp", ":0")
+	if err != nil {
+		responder(res500)
+		fmt.Println(err)
+		return err
+	}
+
+	// Open a TCP listener for client to send to
+	listener, err := net.ListenTCP("tcp", addr)
+	if err != nil {
+		responder(res500)
+		fmt.Println(err)
+		return err
+	}
+	defer listener.Close()
+
+	// Extract listener's rport
+	_, rport, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		responder(res500)
+		fmt.Println(err)
+		return err
+	}
+
+	// Send rport back to client
+	DebugMsg("Server TCP listening (port " + rport + ")\n")
+	responder(rport+"\r\n")
+
+	// Await (block), then accept client connection
+	conn, err := listener.AcceptTCP()
+	if err != nil {
+		fmt.Println(err)
+		return err
+	}
+
+	defer conn.Close()
+
+	// Finish by receiving file
+	// return ReceiveFileTCP(conn, filename)
+	return nil
+}
+
 
 
 
