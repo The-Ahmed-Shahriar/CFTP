@@ -164,8 +164,10 @@ func (server *ServerCFTP) ServiceGET(filename, hostname, rport string, responder
 	defer conn.Close()
 
 	// Finish by sending file
-	// return SendFileTCP(conn, filename)
-	return nil
+	_, err = SendFileTCP(conn, filename)
+	return err
+
+	// return nil
 }
 
 
@@ -222,8 +224,10 @@ func (server *ServerCFTP) ServicePUT(filename string, responder Responder) error
 	defer conn.Close()
 
 	// Finish by receiving file
-	// return ReceiveFileTCP(conn, filename)
-	return nil
+	_, err = ReceiveFileTCP(conn, filename)
+	return err
+
+	// return nil
 }
 
 

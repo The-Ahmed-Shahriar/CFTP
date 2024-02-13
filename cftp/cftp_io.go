@@ -1,7 +1,9 @@
 package cftp
 
 import (
+	"io"
 	"net"
+	"os"
 	"strings"
 )
 
@@ -15,8 +17,8 @@ import (
 // 	func WriteBufUDP(conn *net.UDPConn, msg string, addr *net.UDPAddr) error
 // 
 // TCP Functions:
-// 	func ReceiveFileTCP(conn *net.TCPConn, filename string) error
-// 	func SendFileTCP(conn *net.TCPConn, filename string) error
+// 	func ReceiveFileTCP(conn *net.TCPConn, filename string) (int,error)
+// 	func SendFileTCP(conn *net.TCPConn, filename string) (int,error)
 // 
 
 
@@ -79,15 +81,84 @@ func WriteBufUDP(conn *net.UDPConn, msg string, addr *net.UDPAddr) error {
 
 
 
-/*
+
+// (f) ReceiveFileTCP()
+// 
+// @param conn: TCP connection to get file from
+// @param filename: name of file to write to
+// 
+// @return (n,err): the number of bytes read
+// 
+// Pipe data from TCP connection source to local file destination.
+// 
 func ReceiveFileTCP(conn *net.TCPConn, filename string) (int,error) {
-	a
+
+	var size int = 0
+
+	// Open file with write only permissions
+	// Create file if not exists, and do not append otherwise
+	wfile, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE, 0644)
+	if err != nil {
+		return size,err
+	}
+
+	defer wfile.Close()
+
+	// Receive file at BUFSIZE sized chunks
+	for {
+		n, err := io.CopyN(wfile, conn, int64(BUFSIZE))
+		if err != nil && err != io.EOF {
+			return size,err
+		}
+
+		size += int(n)
+		if n < BUFSIZE {
+			break
+		}
+	}
+
+	DebugMsg("File Received\n")
+	return size,nil
 }
 
 
 
 
+// (f) SendFileTCP()
+// 
+// @param conn: TCP connection to send file to
+// @param filename: name of file to read from
+// 
+// @return (n,err): the number of bytes read
+// 
+// Pipe data from local file source to TCP connection.
+// 
 func SendFileTCP(conn *net.TCPConn, filename string) (int,error) {
-	a
+
+	var size int = 0
+
+	// Open file with read only permissions
+	rfile, err := os.OpenFile(filename, os.O_RDONLY, 0000)
+	if err != nil {
+		return size,err
+	}
+
+	defer rfile.Close()
+
+	// Send file over by BUFSIZE sized chunks
+	for {
+		n, err := io.CopyN(conn, rfile, int64(BUFSIZE))
+		if err != nil && err != io.EOF {
+			return size,err
+		}
+
+		size += int(n)
+		if n < BUFSIZE {
+			break
+		}
+	}
+
+	DebugMsg("File Sent\n")
+	return size,nil
 }
-*/
+

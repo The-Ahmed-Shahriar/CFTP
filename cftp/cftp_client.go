@@ -108,9 +108,9 @@ func (client *ClientCFTP) RequestGET(filename string) (int,error) {
 	defer conn.Close()
 
 	// Finish by receiving file
-	// return ReceiveFileTCP(conn, filename)
+	return ReceiveFileTCP(conn, filename)
 
-	return size,err
+	// return size,err
 }
 
 
@@ -163,9 +163,9 @@ func (client *ClientCFTP) RequestPUT(filename string) (int,error) {
 	defer conn.Close()
 
 	// Finish by sending file
-	// return SendFileTCP(conn, filename)
+	return SendFileTCP(conn, filename)
 
-	return size,err
+	// return size,err
 }
 
 
@@ -249,4 +249,3 @@ func InitClientCFTP(network, hostname string, nport int) (*ClientCFTP, error) {
 	return &client,nil
 }
 
-// IsValidClient()
